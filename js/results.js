@@ -1,7 +1,7 @@
 // results.js : gameweek results grid (everyone's tips vs real results), any GW.
 'use strict';
 (function () {
-  const { h, $, fmtKo, abbr, badge, chrome, errorBox, pill, loadSeason } = OT.ui;
+  const { h, $, fmtKo, abbr, badge, chrome, errorBox, pill, loadSeason, nm } = OT.ui;
   const S = OT.Scoring; const api = OT.api;
   const app = $('#app');
   let D = null, T = null, gw = null;
@@ -27,6 +27,7 @@
       Array.from({ length: 38 }, (_, i) => h('option', { value: i + 1, selected: i + 1 === gw ? true : null }, 'GW ' + (i + 1) + (T.perGw[i + 1] && T.perGw[i + 1].hasResults ? '' : T.perGw[i + 1] && T.perGw[i + 1].deadlinePassed ? ' (in play)' : ''))));
     const hero = h('section', { class: 'hero' },
       h('div', {}, h('h1', {}, 'Gameweek ', h('span', { class: 'gwnum' }, String(gw))),
+        capLine(),
         h('p', { class: 'sub' }, t ? (t.complete ? 'Final results' : t.hasResults ? t.resultsCount + ' of ' + t.fixtures.length + ' results in' : dl && api.now() >= dl ? 'Locked ' + fmtKo(dl) + ' Sydney, waiting on results' : dl ? 'Locks ' + fmtKo(dl) + ' Sydney' : '') : '')),
       h('div', { class: 'gw-switch' },
         h('button', { class: 'btn', type: 'button', 'aria-label': 'Previous gameweek', disabled: gw <= 1 ? true : null, onclick: () => goGw(gw - 1) }, '‹'), sel,
@@ -36,12 +37,17 @@
     app.replaceChildren(hero, grid(t), legend(t));
   }
 
+  function capLine() {
+    const ci = S.capInfo(D.pub.fixtures, D.pub.gws, gw, D.pub.capRule);
+    if (!ci.active) return null;
+    return h('p', { class: 'cap-line' }, h('span', { class: 'arm-mini' }, 'C'), ' Captain rule: ' + (ci.half === 'top' ? 'top' : 'bottom') + '-half week');
+  }
   function beforeDeadline(t) {
     const players = T.players; const lk = D.pub.locks[gw] || {};
     return h('section', { class: 'panel', id: 'pre-deadline' },
       h('h2', {}, 'Tips are hidden until kickoff'),
       h('p', {}, "Everyone's tips appear here when the gameweek locks at " + fmtKo(t.deadline) + ' Sydney.'),
-      h('ul', { class: 'rows', style: { marginTop: '10px' } }, players.map(p => h('li', {}, h('span', { class: 'n' }, p.name), h('span', {}, ''), h('span', { class: 'v' }, lk[p.pid] ? 'Locked in' : 'Not yet')))),
+      h('ul', { class: 'rows', style: { marginTop: '10px' } }, players.map(p => h('li', {}, h('span', { class: 'n' }, nm(p.pid, p.name)), h('span', {}, ''), h('span', { class: 'v' }, lk[p.pid] ? 'Locked in' : 'Not yet')))),
       h('p', { style: { marginTop: '12px' } }, h('a', { class: 'btn btn-go', href: OT.ui.link('index.html?gw=' + gw) }, 'Enter my tips')));
   }
 
@@ -50,7 +56,7 @@
     const head = h('tr', {}, h('th', { class: 'fixcol', scope: 'col' }, 'Match'),
       players.map(p => {
         const r = t.rows[p.pid];
-        return h('th', { scope: 'col' }, p.name, r.missed ? h('span', { class: 'admin-note' }, 'not locked in') : null, r.byAdmin ? h('span', { class: 'admin-note', title: r.adminNote || '' }, 'edited by admin') : null);
+        return h('th', { scope: 'col' }, nm(p.pid, p.name), r.missed ? h('span', { class: 'admin-note' }, 'not locked in') : null, r.byAdmin ? h('span', { class: 'admin-note', title: r.adminNote || '' }, 'edited by admin') : null);
       }));
     const body = t.fixtures.map(f => {
       const res = S.resultOf(f);

@@ -1,7 +1,7 @@
 // table.js : season ladder + fun stats + season race chart.
 'use strict';
 (function () {
-  const { h, $, badge, chrome, errorBox, loadSeason } = OT.ui;
+  const { h, $, badge, chrome, errorBox, loadSeason, nm, nmText, nmList } = OT.ui;
   const S = OT.Scoring;
   const app = $('#app');
   const COLORS = ['#7A1F8F', '#E90052', '#0B8A4B', '#0F6FA8', '#C77700', '#3F5B73', '#8C6B00', '#B5179E'];
@@ -9,7 +9,7 @@
 
   const fmt1 = n => (Math.round(n * 10) / 10).toFixed(1);
   const pct = n => Math.round(n * 100) + '%';
-  const names = arr => arr.map(s => s.name).join(', ');
+  const names = arr => nmList(arr);
 
   async function load() {
     let D, T, ST;
@@ -30,7 +30,7 @@
           r.move < 0 ? h('span', { class: 'mv down', 'aria-label': 'down ' + (-r.move) }, '▼' + (-r.move)) : h('span', { class: 'mv same', 'aria-label': 'no change' }, '–');
       return h('tr', { 'data-pid': r.pid },
         h('td', { class: 'pos' }, r.pos + (r.shared ? '=' : '')),
-        h('td', { class: 'l name' }, r.name),
+        h('td', { class: 'l name' }, nm(r.pid, r.name)),
         h('td', {}, r.thisGw === null ? '' : String(r.thisGw) + (r.thisGwMissed ? '*' : '')),
         h('td', { class: 'tot' }, String(r.total)),
         h('td', {}, String(r.exact)),
@@ -54,7 +54,7 @@
   function barRows(list, key, fmt, max) {
     const m = max || Math.max(1, Math.max.apply(null, list.map(s => s[key])));
     return h('ul', { class: 'rows' }, list.slice().sort((a, b) => b[key] - a[key] || a.name.localeCompare(b.name)).map(s =>
-      h('li', {}, h('span', { class: 'n' }, s.name), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: { width: Math.max(0, (s[key] / m) * 100) + '%' } })), h('span', { class: 'v' }, fmt ? fmt(s[key], s) : String(s[key])))));
+      h('li', {}, h('span', { class: 'n' }, nm(s.pid, s.name)), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: { width: Math.max(0, (s[key] / m) * 100) + '%' } })), h('span', { class: 'v' }, fmt ? fmt(s[key], s) : String(s[key])))));
   }
 
   function statCards(T, ST, colorOf) {
@@ -71,7 +71,7 @@
     out.push(card('captains', 'Most-picked captain teams', 'The team each captain pick backed to win. Captained draws are not counted.',
       h('ul', { class: 'rows' }, ST.capTop.map((c, i) => h('li', {}, h('span', { class: 'n' }, '#' + (i + 1)), h('span', { class: 'team-cell' }, badge(c.team, 'sm'), c.team), h('span', { class: 'v' }, c.n + '×')))),
       h('p', { class: 'q', style: { margin: '12px 0 4px' } }, 'Favourite captain team'),
-      h('ul', { class: 'rows' }, P.map(s => h('li', {}, h('span', { class: 'n' }, s.name), s.favCap ? h('span', { class: 'team-cell' }, badge(s.favCap.key, 'sm'), s.favCap.key) : h('span', {}, '–'), h('span', { class: 'v' }, s.favCap ? s.favCap.n + '×' : ''))))));
+      h('ul', { class: 'rows' }, P.map(s => h('li', {}, h('span', { class: 'n' }, nm(s.pid, s.name)), s.favCap ? h('span', { class: 'team-cell' }, badge(s.favCap.key, 'sm'), s.favCap.key) : h('span', {}, '–'), h('span', { class: 'v' }, s.favCap ? s.favCap.n + '×' : ''))))));
 
     // most wins picked
     const corL = leaders(P, 'correct');
@@ -80,7 +80,7 @@
       h('p', { class: 'q', style: { margin: '12px 0 4px' } }, 'How each player tips: home wins / draws / away wins'),
       h('ul', { class: 'rows' }, P.map(s => {
         const n = Math.max(1, s.home + s.draw + s.away);
-        return h('li', {}, h('span', { class: 'n' }, s.name),
+        return h('li', {}, h('span', { class: 'n' }, nm(s.pid, s.name)),
           h('span', { class: 'split', role: 'img', 'aria-label': `${s.home} home, ${s.draw} draws, ${s.away} away` },
             h('i', { class: 'h', style: { width: (s.home / n * 100) + '%' } }), h('i', { class: 'd', style: { width: (s.draw / n * 100) + '%' } }), h('i', { class: 'a', style: { width: (s.away / n * 100) + '%' } })),
           h('span', { class: 'v' }, `${s.home}/${s.draw}/${s.away}`));
@@ -102,8 +102,8 @@
     // best + worst single GW
     out.push(card('bestworst', 'Best and worst single gameweek', 'Completed gameweeks only.',
       h('ul', { class: 'rows rows-wide' },
-        h('li', {}, h('span', { class: 'n' }, 'Best'), h('span', {}, ST.bestGw ? ST.bestGw.all.map(x => x.name + ' (GW' + x.gw + ')').join(', ') : '–'), h('span', { class: 'v' }, ST.bestGw ? ST.bestGw.pts + ' pts' : '')),
-        h('li', {}, h('span', { class: 'n' }, 'Worst'), h('span', {}, ST.worstGw ? ST.worstGw.all.map(x => x.name + ' (GW' + x.gw + ')').join(', ') : '–'), h('span', { class: 'v' }, ST.worstGw ? ST.worstGw.pts + ' pts' : '')))));
+        h('li', {}, h('span', { class: 'n' }, 'Best'), h('span', {}, ST.bestGw ? ST.bestGw.all.map((x, i) => [i ? ', ' : '', nm(x.pid, x.name), ' (GW' + x.gw + ')']) : '–'), h('span', { class: 'v' }, ST.bestGw ? ST.bestGw.pts + ' pts' : '')),
+        h('li', {}, h('span', { class: 'n' }, 'Worst'), h('span', {}, ST.worstGw ? ST.worstGw.all.map((x, i) => [i ? ', ' : '', nm(x.pid, x.name), ' (GW' + x.gw + ')']) : '–'), h('span', { class: 'v' }, ST.worstGw ? ST.worstGw.pts + ' pts' : '')))));
 
     // GW wins
     const winL = leaders(P, 'gwWins');
@@ -113,7 +113,7 @@
     const formMax = Math.max(1, Math.max.apply(null, P.flatMap(s => s.form.map(f => f.pts))));
     out.push(card('form', 'Form: last 5 gameweeks', 'GW' + (T.gwNums.slice(-5)[0] || '') + ' to GW' + T.latest + '.',
       h('ul', { class: 'rows' }, P.slice().sort((a, b) => b.form.reduce((x, f) => x + f.pts, 0) - a.form.reduce((x, f) => x + f.pts, 0) || a.name.localeCompare(b.name)).map(s =>
-        h('li', {}, h('span', { class: 'n' }, s.name),
+        h('li', {}, h('span', { class: 'n' }, nm(s.pid, s.name)),
           h('span', { class: 'form-bars', role: 'img', 'aria-label': s.form.map(f => 'GW' + f.gw + ' ' + f.pts).join(', ') }, s.form.map(f => h('i', { class: f.missed ? 'missed' : null, title: 'GW' + f.gw + ': ' + f.pts, style: { height: Math.max(6, f.pts / formMax * 100) + '%' } }))),
           h('span', { class: 'v' }, String(s.form.reduce((x, f) => x + f.pts, 0))))))));
 
@@ -122,8 +122,8 @@
     const actual = P.length ? P[0].avgGoalsActual : 0;
     out.push(card('goals', 'Most optimistic and pessimistic', 'Average goals tipped per match, against ' + fmt1(actual) + ' actually scored.',
       h('ul', { class: 'rows rows-wide' },
-        h('li', {}, h('span', { class: 'n' }, 'Optimist'), h('span', {}, byOpt[0].name), h('span', { class: 'v' }, fmt1(byOpt[0].avgGoalsTipped))),
-        h('li', {}, h('span', { class: 'n' }, 'Pessimist'), h('span', {}, byOpt[byOpt.length - 1].name), h('span', { class: 'v' }, fmt1(byOpt[byOpt.length - 1].avgGoalsTipped)))),
+        h('li', {}, h('span', { class: 'n' }, 'Optimist'), h('span', {}, nm(byOpt[0].pid, byOpt[0].name)), h('span', { class: 'v' }, fmt1(byOpt[0].avgGoalsTipped))),
+        h('li', {}, h('span', { class: 'n' }, 'Pessimist'), h('span', {}, nm(byOpt[byOpt.length - 1].pid, byOpt[byOpt.length - 1].name)), h('span', { class: 'v' }, fmt1(byOpt[byOpt.length - 1].avgGoalsTipped)))),
       barRows(P, 'avgGoalsTipped', v => fmt1(v), Math.max(actual, Math.max.apply(null, P.map(s => s.avgGoalsTipped))))));
 
     // draw specialist
@@ -133,7 +133,7 @@
 
     // team whisperer
     out.push(card('whisperer', 'Team whisperer', 'The club each player has scored the most points on (home or away).',
-      h('ul', { class: 'rows' }, P.map(s => h('li', {}, h('span', { class: 'n' }, s.name), s.whisperer ? h('span', { class: 'team-cell' }, badge(s.whisperer.key, 'sm'), s.whisperer.key) : h('span', {}, '–'), h('span', { class: 'v' }, s.whisperer ? s.whisperer.n + ' pts' : ''))))));
+      h('ul', { class: 'rows' }, P.map(s => h('li', {}, h('span', { class: 'n' }, nm(s.pid, s.name)), s.whisperer ? h('span', { class: 'team-cell' }, badge(s.whisperer.key, 'sm'), s.whisperer.key) : h('span', {}, '–'), h('span', { class: 'v' }, s.whisperer ? s.whisperer.n + ' pts' : ''))))));
 
     // lone wolf
     const lwL = leaders(P, 'loneWolfPts');
@@ -178,7 +178,7 @@
     });
     labels.forEach(l => {
       svg.append(el('circle', { cx: x(gws.length - 1), cy: y(l.f.v), r: 4, fill: colorOf[l.f.p.pid] }));
-      svg.append(el('text', { x: x(gws.length - 1) + 8, y: l.y + 4, 'font-size': 13, 'font-weight': 800, fill: colorOf[l.f.p.pid] }, l.f.p.name.slice(0, 6) + ' ' + l.f.v));
+      svg.append(el('text', { x: x(gws.length - 1) + 8, y: l.y + 4, 'font-size': 13, 'font-weight': 800, fill: colorOf[l.f.p.pid] }, nmText(l.f.p.pid, l.f.p.name.slice(0, 6)) + ' ' + l.f.v));
     });
     // data table for screen readers
     const tbl = h('table', { class: 'sr' }, h('caption', {}, 'Cumulative points by gameweek'),
@@ -186,7 +186,7 @@
       h('tbody', {}, gws.map((g, i) => h('tr', {}, h('th', {}, String(g)), T.players.map(p => h('td', {}, String(T.cumulative[p.pid][i].total)))))));
     return h('article', { class: 'stat wide', id: 'stat-race' }, h('h3', {}, 'Season race'), h('p', { class: 'q' }, 'Cumulative points after each gameweek.'),
       h('div', { class: 'chart-wrap' }, svg), tbl,
-      h('div', { class: 'chart-legend' }, T.players.map(p => h('span', {}, h('i', { style: { background: colorOf[p.pid] } }), p.name))));
+      h('div', { class: 'chart-legend' }, T.players.map(p => h('span', {}, h('i', { style: { background: colorOf[p.pid] } }), nm(p.pid, p.name)))));
   }
 
   load();

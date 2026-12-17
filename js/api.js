@@ -102,7 +102,7 @@
     const deadline = (sid, gw) => at(load(), ['seasons', sid, 'gws', gw, 'deadline']);
     function canRead(ss) {
       const [a, sid, b, gw, pid] = ss;
-      if (['players', 'pinSet', 'config'].includes(a)) return true;
+      if (['players', 'pinSet', 'config', 'champions', 'history'].includes(a)) return true;
       if (a === 'sessions') return ss[1] === uid;
       if (a === 'seasons' && ['meta', 'gws', 'fixtures', 'locks'].includes(b)) return true;
       if (a === 'seasons' && b === 'tips') {
@@ -129,7 +129,7 @@
         return isAdmin() || (old === undefined && at(load(), ['players', x]) !== undefined) || (old !== undefined && sess().player === x && sess().pin === old);
       }
       if (a === 'adminPin') return /^[0-9]{4,8}$/.test(String(nv)) && (old === undefined || (sess().admin === true && sess().pin === old));
-      if (a === 'players' || a === 'config') return isAdmin();
+      if (a === 'players' || a === 'config' || a === 'champions' || a === 'history') return isAdmin();
       if (a === 'seasons') {
         const sid = x;
         if (b === 'locks' && gw && pid) {
@@ -141,6 +141,14 @@
           if (!nv.p || !Object.keys(nv.p).length) return false;
           if (nv.cap !== undefined && !nv.p[nv.cap]) return false;
           for (const f in nv.p) { const t = nv.p[f]; if (!(t && Number.isInteger(t.h) && Number.isInteger(t.a) && t.h >= 0 && t.h <= 20 && t.a >= 0 && t.a <= 20)) return false; }
+          // captain rule (mirrors database.rules.json): on lock, the captain must back a stored qualifying team to win
+          const capTeams = at(load(), ['seasons', sid, 'gws', gw, 'cap', 'teams']);
+          if (nv.locked === true && capTeams) {
+            if (!nv.cap) return false;
+            const f = at(load(), ['seasons', sid, 'fixtures', nv.cap]); const t = nv.p[nv.cap];
+            if (!f || !t) return false;
+            if (!((capTeams[f.home] && t.h > t.a) || (capTeams[f.away] && t.a > t.h))) return false;
+          }
           return true;
         }
         return isAdmin();
@@ -174,6 +182,12 @@
 
   // ---------- seed data (mock first run, and admin "Load season data") ----------
   const PLAYERS_SEED = ['Ethan', 'Ben', 'Luke', 'Nick', 'Joe', 'Brody'];
+  // Known past champions (Ethan won 2025/26). Stored in the database under champions/<season>.
+  const CHAMPIONS_SEED = { '2025-26': { pid: 'ethan', name: 'Ethan' } };
+  // Captain rule: from GW16 2026/27, top half first, then alternating. A season's meta.capRule overrides this;
+  // new seasons default to starting at GW2 (there is no table before GW1).
+  const DEFAULT_CAP_RULE = { from: 16, first: 'top' };
+  const capRuleFor = (sid, meta) => (meta && meta.capRule && typeof meta.capRule.from === 'number') ? meta.capRule : (sid === '2026-27' ? DEFAULT_CAP_RULE : { from: 2, first: 'top' });
   async function seedData() {
     const base = new URL('data/', location.href.replace(/[^/]*$/, ''));
     const [fixtures, tips] = await Promise.all([
@@ -183,12 +197,12 @@
     const S = OT.Scoring; const gws = {};
     for (let gw = 1; gw <= 38; gw++) { const d = S.computeDeadline(fixtures, gw); if (d !== null) gws[gw] = { deadline: d }; }
     const players = {}; PLAYERS_SEED.forEach((n, i) => { players[n.toLowerCase()] = { name: n, active: true, order: i + 1 }; });
-    return { players, config: { currentSeason: DEFAULT_SID }, season: { meta: { name: '2026/27', start: '2026-08-21' }, gws, fixtures, tips } };
+    return { players, config: { currentSeason: DEFAULT_SID }, champions: CHAMPIONS_SEED, season: { meta: { name: '2026/27', start: '2026-08-21', capRule: DEFAULT_CAP_RULE }, gws, fixtures, tips } };
   }
   let seeding = null;
   async function ensureMockSeed() {
     if (!MOCK || store.seeded()) return;
-    if (!seeding) seeding = seedData().then(d => store.seed({ players: d.players, config: d.config, seasons: { [DEFAULT_SID]: d.season } }));
+    if (!seeding) seeding = seedData().then(d => store.seed({ players: d.players, config: d.config, champions: d.champions, seasons: { [DEFAULT_SID]: d.season } }));
     return seeding;
   }
 
@@ -216,15 +230,17 @@
       await ensureMockSeed();
       const config = await store.get('config', { public: true }).catch(() => null);
       if (config && config.currentSeason) sid = config.currentSeason;
-      const [players, pinSet, meta, gws, fixtures, locks] = await Promise.all([
+      const [players, pinSet, meta, gws, fixtures, locks, champions, history] = await Promise.all([
         store.get('players', { public: true }), store.get('pinSet', { public: true }),
         store.get(sp('meta'), { public: true }), store.get(sp('gws'), { public: true }),
-        store.get(sp('fixtures'), { public: true }), store.get(sp('locks'), { public: true })
+        store.get(sp('fixtures'), { public: true }), store.get(sp('locks'), { public: true }),
+        store.get('champions', { public: true }).catch(() => null), store.get('history', { public: true }).catch(() => null)
       ]);
       const g = {}; // RTDB may return numeric keys as an array
       if (Array.isArray(gws)) gws.forEach((v, i) => { if (v) g[i] = v; }); else Object.assign(g, gws || {});
       const lk = {}; if (Array.isArray(locks)) locks.forEach((v, i) => { if (v) lk[i] = v; }); else Object.assign(lk, locks || {});
-      return { players: players || {}, pinSet: pinSet || {}, meta: meta || {}, gws: g, fixtures: fixtures || {}, locks: lk };
+      return { players: players || {}, pinSet: pinSet || {}, meta: meta || {}, gws: g, fixtures: fixtures || {}, locks: lk,
+        champions: champions || {}, history: history || {}, capRule: capRuleFor(sid, meta) };
     },
 
     // Tips this device may read: every GW past its deadline (whole node), plus own tips for open GWs.
@@ -297,7 +313,7 @@
       const w = who(); if (!w || !w.player) throw new ApiError('signed-out', 'Sign in first');
       const body = { p: tipset.p, cap: tipset.cap, locked: true, lockedAt: SV, savedAt: SV };
       try { await store.put(sp('tips/' + gw + '/' + w.player), body); }
-      catch (e) { if (e.code === 'denied') throw new ApiError('denied', 'Could not lock in: the deadline has passed or your tips are already locked.'); throw e; }
+      catch (e) { if (e.code === 'denied') throw new ApiError('denied', "Could not lock in: the deadline has passed, your tips are already locked, or your captain doesn't meet this week's captain rule. Refresh the page and check your captain."); throw e; }
       try { await store.put(sp('locks/' + gw + '/' + w.player), SV); } catch (e) { /* tips are locked regardless */ }
     },
 
@@ -308,6 +324,9 @@
       putTips: (gw, pid, ts) => (ts ? store.put(sp('tips/' + gw + '/' + pid), ts) : store.del(sp('tips/' + gw + '/' + pid))),
       putLock: (gw, pid, ms) => (ms ? store.put(sp('locks/' + gw + '/' + pid), ms) : store.del(sp('locks/' + gw + '/' + pid))),
       putPlayer: (pid, p) => store.put('players/' + pid, p),
+      putCap: (gw, cap) => (cap ? store.put(sp('gws/' + gw + '/cap'), cap) : store.del(sp('gws/' + gw + '/cap'))),
+      putChampion: (season, c) => (c ? store.put('champions/' + season, c) : store.del('champions/' + season)),
+      putHistory: (season, hdat) => (hdat ? store.put('history/' + season, hdat) : store.del('history/' + season)),
       removePlayer: async pid => { await store.del('players/' + pid); await store.del('pins/' + pid); await store.del('pinSet/' + pid); },
       resetPin: async pid => { await store.del('pins/' + pid); await store.del('pinSet/' + pid); },
       // One-time load of the season (fixtures, deadlines, imported GW1-15 tips, players) - only fills what is missing.
@@ -315,6 +334,7 @@
         const d = await seedData();
         const have = await api.loadPublic();
         if (!Object.keys(have.players).length) await store.put('players', d.players);
+        if (!Object.keys(have.champions || {}).length) await store.put('champions', d.champions);
         await store.put('config', d.config);
         if (!have.meta || !have.meta.name) await store.put(sp('meta'), d.season.meta);
         if (!Object.keys(have.fixtures).length) await store.put(sp('fixtures'), d.season.fixtures);

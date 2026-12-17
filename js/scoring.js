@@ -257,7 +257,7 @@
     // all players sharing best/worst values
     const allAt = (key, pts) => {
       const out = [];
-      completeGws.forEach(gw => plist.forEach(p => { if ((table.perGw[gw].rows[p.pid].total || 0) === pts) out.push({ name: p.name, gw }); }));
+      completeGws.forEach(gw => plist.forEach(p => { if ((table.perGw[gw].rows[p.pid].total || 0) === pts) out.push({ pid: p.pid, name: p.name, gw }); }));
       return out;
     };
     if (bestGw) bestGw.all = allAt('best', bestGw.pts);
@@ -272,7 +272,110 @@
     return { key: ks[0], n: obj[ks[0]] };
   }
 
-  const api = { sign, outcome, resultOf, matchPoints, playerList, gwFixtures, computeDeadline, resolveTips, gwTotals, rankRows, seasonTable, ladder: s => seasonTable(s).ladder, stats };
+  // ---------- captain rule (v2, from GW16 2026/27) ----------
+  // Real Premier League table from every played fixture that kicked off before `beforeMs`.
+  // Order: points, goal difference, goals scored, then name (the official PL next uses head-to-head; a dead
+  // heat on all three at the 10th/11th line is very unlikely and the admin can override).
+  function leagueTable(fixtures, beforeMs) {
+    const T = {};
+    const row = t => (T[t] = T[t] || { team: t, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, pts: 0 });
+    Object.keys(fixtures || {}).forEach(fid => {
+      const f = fixtures[fid]; if (!f) return;
+      row(f.home); row(f.away);
+      const r = resultOf(f);
+      if (!r || (isNum(beforeMs) && !(f.ko < beforeMs))) return;
+      const H = row(f.home), A = row(f.away);
+      H.p++; A.p++; H.gf += r.h; H.ga += r.a; A.gf += r.a; A.ga += r.h;
+      if (r.h > r.a) { H.w++; A.l++; H.pts += 3; } else if (r.h < r.a) { A.w++; H.l++; A.pts += 3; } else { H.d++; A.d++; H.pts++; A.pts++; }
+    });
+    const list = Object.keys(T).map(k => { T[k].gd = T[k].gf - T[k].ga; return T[k]; });
+    list.sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || x.team.localeCompare(y.team));
+    list.forEach((r, i) => { r.pos = i + 1; });
+    return list;
+  }
+
+  // Which half applies to a GW. rule {from, first:'top'|'bottom'}; alternates every GW from `from`.
+  // Before `from` there is no restriction (past GWs are never re-scored).
+  function capHalf(rule, gw) {
+    if (!rule || !isNum(rule.from) || gw < rule.from) return null;
+    const first = rule.first === 'bottom' ? 'bottom' : 'top';
+    return (gw - rule.from) % 2 === 0 ? first : (first === 'top' ? 'bottom' : 'top');
+  }
+
+  // Captain info for a GW. stored = gws[gw].cap ({half, teams:{team:true}, at}) written by the results bot or
+  // the admin before the deadline; when present it is the official list (the security rules check it).
+  // Otherwise it is computed live from the table at the GW's deadline.
+  function capInfo(fixtures, gwsNode, gw, rule) {
+    const g = gwsNode && gwsNode[gw] || {};
+    const dl = isNum(g.deadline) ? g.deadline : computeDeadline(fixtures, gw);
+    const table = leagueTable(fixtures, dl);
+    const played = table.some(r => r.p > 0);
+    const stored = g.cap && g.cap.teams && Object.keys(g.cap.teams).length ? g.cap : null;
+    const half = stored && (stored.half === 'top' || stored.half === 'bottom') ? stored.half : capHalf(rule, gw);
+    if (!half || (!stored && !played)) return { active: false, half: null, teams: [], table, stored: false };
+    // The table is only settled once every earlier match due before this GW's deadline has a result
+    // (e.g. GW17's list waits for GW16 to finish). Until then lock-in waits (unless a list is saved).
+    const waiting = Object.keys(fixtures || {}).map(k => fixtures[k]).filter(f => f && f.gw !== gw && f.status !== 'postponed' && isNum(dl) && f.ko < dl && !resultOf(f));
+    const pending = !stored && waiting.length > 0;
+    let teams;
+    if (stored) teams = Object.keys(stored.teams).filter(t => stored.teams[t]);
+    else { const n = Math.floor(table.length / 2); teams = (half === 'top' ? table.slice(0, n) : table.slice(n)).map(r => r.team); }
+    return { active: true, half, teams, table, stored: !!stored, at: stored ? stored.at : null, pending, waiting: waiting.length,
+      waitGw: waiting.length ? Math.max.apply(null, waiting.map(f => f.gw)) : null };
+  }
+  // Teams a GW's captain may back, as {team:true} (what the bot/admin store).
+  function capTeamsObj(info) { const o = {}; (info.teams || []).forEach(t => { o[t] = true; }); return o; }
+  function capEligible(f, info) { return !info || !info.active || info.teams.indexOf(f.home) >= 0 || info.teams.indexOf(f.away) >= 0; }
+  // A captain is valid when the tip backs a qualifying team to WIN (no draws). Returns {ok, reason}.
+  function capCheck(f, tip, info) {
+    if (!info || !info.active) return { ok: true };
+    if (!f) return { ok: false, reason: 'Pick a captain.' };
+    if (info.pending) return { ok: false, pending: true, reason: 'The captain list is confirmed once GW' + info.waitGw + ' has finished. Save your tips now and lock in then.' };
+    const hq = info.teams.indexOf(f.home) >= 0, aq = info.teams.indexOf(f.away) >= 0;
+    const halfTxt = info.half === 'top' ? 'top-half' : 'bottom-half';
+    if (!hq && !aq) return { ok: false, reason: `Your captain must be a match with a ${halfTxt} team this week.` };
+    if (!tip || !isNum(tip.h) || !isNum(tip.a)) return { ok: false, reason: 'Enter a score for your captain match.' };
+    if (tip.h === tip.a) return { ok: false, reason: "You can't captain a draw: tip " + (hq && aq ? 'either team' : hq ? f.home : f.away) + ' to win.' };
+    const backed = tip.h > tip.a ? f.home : f.away;
+    if (info.teams.indexOf(backed) < 0) return { ok: false, reason: `Your captain must back ${hq ? f.home : f.away} to win (${backed} isn't a ${halfTxt} team this week).` };
+    return { ok: true, team: backed };
+  }
+
+  // ---------- champions + all-time ----------
+  // champions {sid:{pid,name}} -> {pid: [sid,...]}
+  function titlesByPid(champions) {
+    const out = {};
+    Object.keys(champions || {}).sort().forEach(sid => { const c = champions[sid]; if (c && c.pid) (out[c.pid] = out[c.pid] || []).push(sid); });
+    return out;
+  }
+  // Season summary per player for the all-time page, from a live season (table + stats).
+  function seasonSummary(table, st) {
+    const out = {};
+    st.players.forEach(s => {
+      out[s.pid] = { name: s.name, points: s.total, exact: s.exact, correct: s.correct, capPts: s.capPts, capHits: s.capHits, capCount: s.capCount,
+        gwWins: s.gwWins, spoons: s.spoons, gws: s.gws, bestGw: s.best ? s.best.pts : null, bestGwNo: s.best ? s.best.gw : null, worstGw: s.worst ? s.worst.pts : null };
+    });
+    return out;
+  }
+  // seasons: [{sid, name, live:bool, players:{pid:{name, points, exact, ...}}}], champions {sid:{pid,name}}
+  function allTime(seasons, champions) {
+    const P = {};
+    const titles = titlesByPid(champions);
+    const get = (pid, name) => (P[pid] = P[pid] || { pid, name, seasons: 0, points: 0, exact: 0, correct: 0, capPts: 0, capHits: 0, capCount: 0, gwWins: 0, spoons: 0, gws: 0, best: null, titles: [] });
+    seasons.forEach(se => Object.keys(se.players || {}).forEach(pid => {
+      const s = se.players[pid]; const a = get(pid, s.name || pid);
+      a.name = s.name || a.name; a.seasons++;
+      ['points', 'exact', 'correct', 'capPts', 'capHits', 'capCount', 'gwWins', 'spoons', 'gws'].forEach(k => { if (isNum(s[k])) a[k] += s[k]; });
+      if (isNum(s.bestGw) && (!a.best || s.bestGw > a.best.pts)) a.best = { pts: s.bestGw, gw: s.bestGwNo, season: se.name };
+    }));
+    Object.keys(titles).forEach(pid => { const c = champions[titles[pid][0]]; get(pid, c.name).titles = titles[pid]; });
+    const list = Object.keys(P).map(k => P[k]);
+    list.forEach(a => { a.avg = a.gws ? a.points / a.gws : 0; a.capRate = a.capCount ? a.capHits / a.capCount : 0; });
+    return { players: list, ladder: rankRows(list.map(a => Object.assign({}, a, { total: a.points }))) };
+  }
+
+  const api = { sign, outcome, resultOf, matchPoints, playerList, gwFixtures, computeDeadline, resolveTips, gwTotals, rankRows, seasonTable, ladder: s => seasonTable(s).ladder, stats,
+    leagueTable, capHalf, capInfo, capTeamsObj, capEligible, capCheck, titlesByPid, seasonSummary, allTime };
   if (typeof window !== 'undefined') { window.OT = window.OT || {}; window.OT.Scoring = api; }
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

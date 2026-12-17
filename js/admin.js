@@ -1,7 +1,7 @@
 // admin.js : admin sign-in + Results / Tips / Fixtures / Players / Settings tabs.
 'use strict';
 (function () {
-  const { h, $, $$, fmtKo, badge, chrome, toast, confirmBox, errorBox, loadSeason, CLUB_NAMES, sydneyToUtc, utcToSydneyFields } = OT.ui;
+  const { h, $, $$, fmtKo, badge, chrome, toast, confirmBox, errorBox, loadSeason, CLUB_NAMES, sydneyToUtc, utcToSydneyFields, nm, SEASON_LABEL } = OT.ui;
   const S = OT.Scoring; const api = OT.api; const A = api.admin;
   const SV = { '.sv': 'timestamp' };
   const app = $('#app');
@@ -55,12 +55,12 @@
   }
 
   // ---------- frame ----------
-  const TABS = [['results', 'Results'], ['tips', 'Tips'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['settings', 'Settings']];
+  const TABS = [['results', 'Results'], ['tips', 'Tips'], ['captain', 'Captain rule'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['seasons', 'Champions'], ['settings', 'Settings']];
   function render() {
     const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Admin sections' }, TABS.map(([k, l]) =>
       h('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': k === tab ? 'true' : 'false', 'aria-controls': 'panel', onclick: () => { tab = k; render(); } }, l)));
     const panel = h('section', { class: 'tabpanel', id: 'panel', role: 'tabpanel', 'aria-labelledby': 'tab-' + tab });
-    ({ results: resultsTab, tips: tipsTab, fixtures: fixturesTab, players: playersTab, settings: settingsTab })[tab](panel);
+    ({ results: resultsTab, tips: tipsTab, captain: captainTab, fixtures: fixturesTab, players: playersTab, seasons: seasonsTab, settings: settingsTab })[tab](panel);
     app.replaceChildren(h('h1', { class: 'page-title' }, 'Admin'), tabs, panel);
   }
   function gwPicker(onChange) {
@@ -162,6 +162,114 @@
         h('label', { class: 'field', style: { flex: '1 1 220px' } }, 'Admin note (shown on the results grid)', note)),
       h('div', { class: 'toolbar' }, h('button', { class: 'btn btn-go', type: 'button', id: 'adm-tips-save', onclick: save }, 'Save tips'),
         ts ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: del }, 'Delete tips') : null));
+  }
+
+  // ---------- Captain rule ----------
+  // Shows the half + qualifying teams per GW, flags locked captains that break the rule, and saves the
+  // official list (gws/<gw>/cap) that the security rules check on lock-in. The results bot also saves it
+  // automatically until each GW's deadline; after the deadline it is frozen.
+  function captainTab(panel) {
+    const rule = D.pub.capRule;
+    const info = S.capInfo(D.pub.fixtures, D.pub.gws, gwSel, rule);
+    const dl = (D.pub.gws[gwSel] && D.pub.gws[gwSel].deadline) || S.computeDeadline(D.pub.fixtures, gwSel);
+    const defHalf = S.capHalf(rule, gwSel);
+    const table = S.leagueTable(D.pub.fixtures, dl); const n = Math.floor(table.length / 2);
+    const live = h => (h === 'top' ? table.slice(0, n) : table.slice(n)).map(r => r.team);
+    const stored = D.pub.gws[gwSel] && D.pub.gws[gwSel].cap;
+    const halfSel = h('select', { id: 'cap-half', 'aria-label': 'Half for this gameweek' },
+      ['top', 'bottom'].map(x => h('option', { value: x, selected: (info.half || defHalf || 'top') === x ? true : null }, x === 'top' ? 'Top half (1st to 10th)' : 'Bottom half (11th to 20th)')));
+    // tick boxes: start from the saved list (or the live table), the admin can adjust (e.g. points deductions)
+    const cur = info.active ? info.teams : live(defHalf || 'top');
+    const boxes = table.map(r => h('label', { class: 'cap-tick' }, h('input', { type: 'checkbox', value: r.team, checked: cur.indexOf(r.team) >= 0 ? true : null }), ' ' + r.pos + '. ' + r.team));
+    const tickHalf = () => { const l = live(halfSel.value); boxes.forEach(b => { const i = b.querySelector('input'); i.checked = l.indexOf(i.value) >= 0; }); };
+    halfSel.addEventListener('change', tickHalf);
+    const save = () => { const half = halfSel.value; const teams = {}; boxes.forEach(b => { const i = b.querySelector('input'); if (i.checked) teams[i.value] = true; });
+      if (!Object.keys(teams).length) { toast('Tick at least one team.', 'err'); return; }
+      guard(() => A.putCap(gwSel, { half, teams, src: 'admin', at: SV }), 'GW' + gwSel + ' qualifying teams saved (' + half + ' half, ' + Object.keys(teams).length + ' teams)'); };
+    const clear = () => guard(() => A.putCap(gwSel, null), 'Saved list removed: the site works it out from the table again');
+    const diff = info.active && info.stored && (() => { const a = live(info.half).slice().sort().join('|'), b = info.teams.slice().sort().join('|'); return a !== b; })();
+    // locked captains that break the rule in this GW
+    const fx = S.gwFixtures(D.pub.fixtures, gwSel); const flags = [];
+    if (info.active) S.playerList(D.pub.players).forEach(p => {
+      const ts = D.tips[gwSel] && D.tips[gwSel][p.pid]; if (!ts || !ts.locked) return;
+      const f = ts.cap && D.pub.fixtures[ts.cap]; const chk = S.capCheck(f, f && ts.p && ts.p[ts.cap], info);
+      if (!chk.ok) flags.push({ p, why: chk.reason, f });
+    });
+    panel.append(h('h2', {}, 'Captain rule'),
+      h('p', { class: 'src' }, 'From GW' + rule.from + ' the captain must back a ' + rule.first + '-half team to win, then it alternates every gameweek. Earlier gameweeks have no restriction.'),
+      h('div', { class: 'toolbar' }, gwPicker(render)),
+      h('div', { class: 'adm-row', id: 'cap-admin' },
+        h('div', { class: 'ttl' }, 'GW' + gwSel + ': ' + (info.active ? info.half + ' half' : defHalf ? defHalf + ' half (no table yet)' : 'no restriction')),
+        h('p', { class: 'src' }, info.active ? (info.stored ? 'Saved list' + (D.pub.gws[gwSel].cap.src === 'admin' ? ' (by admin)' : ' (by the results bot)') + ', this is what lock-in is checked against: ' : 'Not saved yet, worked out live from the table: ') + info.teams.join(', ') : ''),
+        diff ? h('p', { class: 'warn-txt' }, 'The table has changed since this list was saved. Current ' + info.half + ' half: ' + live(info.half).join(', ') + '. Save again only if the gameweek has not started.') : null,
+        info.pending ? h('p', { class: 'warn-txt' }, 'Provisional: ' + info.waiting + ' earlier match(es) still to be played or entered, so the table is not final yet.') : null,
+        h('div', { class: 'cap-ticks', id: 'cap-ticks' }, boxes),
+        h('p', { class: 'src' }, 'A list you save here is final for this gameweek: the results bot will not change it. Remove it to go back to the automatic list.'),
+        h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Half', halfSel),
+          h('button', { class: 'btn btn-go btn-sm', type: 'button', id: 'cap-save', onclick: save }, 'Save qualifying teams'),
+          stored ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: clear }, 'Remove saved list') : null)),
+      h('div', { class: 'adm-row', id: 'cap-flags' }, h('div', { class: 'ttl' }, 'Captain check, GW' + gwSel),
+        !info.active ? h('p', { class: 'src' }, 'No captain restriction this gameweek.') :
+          flags.length ? flags.map(x => h('p', { class: 'warn-txt' }, x.p.name + ': ' + (x.f ? x.f.home + ' v ' + x.f.away + '. ' : '') + x.why)) :
+            h('p', { class: 'ok-txt' }, 'Every locked-in captain follows the rule.'),
+        h('p', { class: 'src' }, 'Policy: a captain that was valid when locked in stays valid, even if a result is corrected later. Points are never taken away for that. The admin can fix a captain in the Tips tab.')));
+  }
+
+  // ---------- Champions + past seasons ----------
+  function seasonsTab(panel) {
+    const ch = D.pub.champions || {}; const hist = D.pub.history || {};
+    const players = S.playerList(D.pub.players);
+    const rows = Object.keys(ch).sort().reverse().map(k => h('div', { class: 'adm-row', 'data-season': k },
+      h('div', { class: 'ttl' }, SEASON_LABEL(k), ' · ', nm(ch[k].pid, ch[k].name)),
+      h('div', { class: 'ctl' }, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => {
+        if (!await confirmBox('Remove the ' + SEASON_LABEL(k) + ' champion?', 'Their star for that season disappears.', 'Remove')) return;
+        guard(() => A.putChampion(k, null), 'Champion removed');
+      } }, 'Remove'))));
+    const seasonIn = h('input', { type: 'text', id: 'ch-season', maxlength: 7, placeholder: 'e.g. 2026-27', value: api.sid });
+    const who = h('select', { id: 'ch-player' }, players.map(p => h('option', { value: p.pid }, p.name)), h('option', { value: '' }, 'Someone else (type the name)'));
+    const other = h('input', { type: 'text', id: 'ch-other', maxlength: 24, placeholder: 'Name, if not in the list' });
+    const addChamp = () => {
+      const k = seasonIn.value.trim(); if (!/^\d{4}-\d{2}$/.test(k)) { toast('Season like 2026-27.', 'err'); return; }
+      let pid = who.value, name = pid ? D.pub.players[pid].name : other.value.trim();
+      if (!name) { toast('Pick or type the winner.', 'err'); return; }
+      if (!pid) pid = name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'player';
+      guard(() => A.putChampion(k, { pid, name }), SEASON_LABEL(k) + ' champion: ' + name);
+    };
+    // past season import (CSV)
+    const hSeason = h('input', { type: 'text', id: 'hist-season', maxlength: 7, placeholder: 'e.g. 2025-26' });
+    const csv = h('textarea', { id: 'hist-csv', placeholder: 'name,points,exact,captain_points,gw_wins,best_gw' });
+    const importHist = () => {
+      const k = hSeason.value.trim(); if (!/^\d{4}-\d{2}$/.test(k)) { toast('Season like 2025-26.', 'err'); return; }
+      const lines = csv.value.trim().split(/\r?\n/).filter(Boolean); if (lines.length < 2) { toast('Paste a header line and one line per player.', 'err'); return; }
+      const head = lines[0].toLowerCase().split(',').map(x => x.trim());
+      const MAP = { points: 'points', exact: 'exact', captain_points: 'capPts', gw_wins: 'gwWins', best_gw: 'bestGw', spoons: 'spoons', gameweeks: 'gws', correct: 'correct' };
+      if (head[0] !== 'name' || head.indexOf('points') < 0) { toast('First column must be name, and include a points column.', 'err'); return; }
+      const ps = {}; let bad = '';
+      lines.slice(1).forEach(l => {
+        const c = l.split(',').map(x => x.trim()); const name = c[0]; if (!name) return;
+        const pid = Object.keys(D.pub.players).find(x => D.pub.players[x].name.toLowerCase() === name.toLowerCase()) || name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 20);
+        const o = { name: name.slice(0, 24) };
+        head.forEach((k2, i) => { if (!i || !MAP[k2] || c[i] === '' || c[i] === undefined) return; const v = Number(c[i]); if (!isFinite(v)) bad = name + ' ' + k2; else o[MAP[k2]] = v; });
+        if (o.gwWins === undefined) delete o.gwWins;
+        ps[pid] = o;
+      });
+      if (bad) { toast('Not a number: ' + bad, 'err'); return; }
+      guard(() => A.putHistory(k, { name: SEASON_LABEL(k), players: ps }), SEASON_LABEL(k) + ' imported (' + Object.keys(ps).length + ' players)');
+    };
+    panel.append(h('h2', {}, 'Champions'),
+      h('p', { class: 'src' }, 'Each champion gets a gold star next to their name across the site. At the end of a season, add the winner here.'),
+      h('div', { class: 'adm-list', id: 'champ-list' }, rows.length ? rows : h('p', {}, 'No champions recorded yet.')),
+      h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Add a champion'),
+        h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Season', seasonIn), h('label', { class: 'field inline' }, 'Winner', who), h('label', { class: 'field inline' }, 'Other name', other),
+          h('button', { class: 'btn btn-go btn-sm', type: 'button', id: 'ch-add', onclick: addChamp }, 'Save champion'))),
+      h('h2', { style: { marginTop: '18px' } }, 'Past seasons (All-time page)'),
+      h('p', { class: 'src' }, 'Imported: ' + (Object.keys(hist).length ? Object.keys(hist).sort().map(SEASON_LABEL).join(', ') : 'none yet') + '. Paste a past season\'s final table as CSV. Columns: name, points, and any of exact, captain_points, gw_wins, best_gw, spoons, gameweeks, correct.'),
+      h('div', { class: 'adm-row' }, h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Season', hSeason)), csv,
+        h('div', { class: 'ctl' }, h('button', { class: 'btn btn-go btn-sm', type: 'button', id: 'hist-import', onclick: importHist }, 'Import season'),
+          Object.keys(hist).map(k => h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => {
+            if (!await confirmBox('Delete imported ' + SEASON_LABEL(k) + '?', 'Its numbers leave the all-time records.', 'Delete')) return;
+            guard(() => A.putHistory(k, null), SEASON_LABEL(k) + ' removed');
+          } }, 'Delete ' + SEASON_LABEL(k))))));
   }
 
   // ---------- Fixtures ----------

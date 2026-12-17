@@ -83,7 +83,7 @@
 
   // ---------- chrome ----------
   function chrome(active) {
-    const nav = [['index.html', 'Tips', 'tips'], ['results.html', 'Results', 'results'], ['table.html', 'Table & Stats', 'table']];
+    const nav = [['index.html', 'Tips', 'tips'], ['results.html', 'Results', 'results'], ['table.html', 'Table & Stats', 'table'], ['alltime.html', 'All-time', 'alltime']];
     const header = h('header', { class: 'masthead' },
       h('div', { class: 'masthead-in' },
         h('a', { class: 'brand', href: link('index.html') },
@@ -138,13 +138,32 @@
     return h('span', { class: 'pts pts-' + pts }, String(pts));
   }
 
+  // ---------- champion stars ----------
+  // One gold star per tipping title, next to the name everywhere it appears.
+  let TITLES = {};
+  const SEASON_LABEL = sid => String(sid).replace(/^(\d{4})-(\d{2})$/, '$1/$2');
+  function setChampions(champions) { TITLES = OT.Scoring.titlesByPid(champions || {}); }
+  function titlesOf(pid) { return TITLES[pid] || []; }
+  function stars(pid) {
+    const t = titlesOf(pid); if (!t.length) return null;
+    const label = t.length + ' tipping title' + (t.length > 1 ? 's' : '') + ': ' + t.map(SEASON_LABEL).join(', ');
+    return h('span', { class: 'stars', title: label, role: 'img', 'aria-label': label }, '★'.repeat(t.length));
+  }
+  // name + stars
+  function nm(pid, name) { return h('span', { class: 'pname' }, name, stars(pid)); }
+  // plain-text version (for SVG labels, toasts)
+  function nmText(pid, name) { const n = titlesOf(pid).length; return name + (n ? ' ' + '★'.repeat(n) : ''); }
+  // list of {pid,name} -> "A★, B" as nodes
+  function nmList(arr) { const out = []; arr.forEach((s, i) => { if (i) out.push(', '); out.push(nm(s.pid, s.name)); }); return out; }
+
   // Load everything a page needs: public data + readable tips + season table.
   async function loadSeason() {
     const pub = await OT.api.loadPublic();
     const tips = await OT.api.loadTips(pub);
-    const season = { fixtures: pub.fixtures, gws: pub.gws, tips, players: pub.players, now: OT.api.now() };
+    setChampions(pub.champions);
+    const season = { fixtures: pub.fixtures, gws: pub.gws, tips, players: pub.players, now: OT.api.now(), capRule: pub.capRule };
     return { pub, tips, season };
   }
 
-  OT.ui = { h, $, $$, link, fmtKo, fmtDay, fmtTime, sydneyToUtc, utcToSydneyFields, countdown, CLUBS, CLUB_NAMES, badge, abbr, chrome, toast, confirmBox, errorBox, pill, loadSeason };
+  OT.ui = { h, $, $$, link, fmtKo, fmtDay, fmtTime, sydneyToUtc, utcToSydneyFields, countdown, CLUBS, CLUB_NAMES, badge, abbr, chrome, toast, confirmBox, errorBox, pill, loadSeason, stars, nm, nmText, nmList, titlesOf, SEASON_LABEL };
 })();

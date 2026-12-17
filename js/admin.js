@@ -58,7 +58,7 @@
   const TABS = [['results', 'Results'], ['tips', 'Tips'], ['captain', 'Captain rule'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['seasons', 'Champions'], ['settings', 'Settings']];
   function render() {
     const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Admin sections' }, TABS.map(([k, l]) =>
-      h('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': k === tab ? 'true' : 'false', 'aria-controls': 'panel', onclick: () => { tab = k; render(); } }, l)));
+      h('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': k === tab ? 'true' : 'false', 'aria-controls': 'panel', onclick: () => { tab = k; if (k === 'captain') { const nx = Object.keys(D.pub.gws).map(Number).sort((x, y) => x - y).find(g => D.pub.gws[g].deadline > api.now()); if (nx) gwSel = nx; } render(); } }, l)));
     const panel = h('section', { class: 'tabpanel', id: 'panel', role: 'tabpanel', 'aria-labelledby': 'tab-' + tab });
     ({ results: resultsTab, tips: tipsTab, captain: captainTab, fixtures: fixturesTab, players: playersTab, seasons: seasonsTab, settings: settingsTab })[tab](panel);
     app.replaceChildren(h('h1', { class: 'page-title' }, 'Admin'), tabs, panel);
@@ -203,9 +203,9 @@
         h('p', { class: 'src' }, info.active ? (info.stored ? 'Saved list' + (D.pub.gws[gwSel].cap.src === 'admin' ? ' (by admin)' : ' (by the results bot)') + ', this is what lock-in is checked against: ' : 'Not saved yet, worked out live from the table: ') + info.teams.join(', ') : ''),
         diff ? h('p', { class: 'warn-txt' }, 'The table has changed since this list was saved. Current ' + info.half + ' half: ' + live(info.half).join(', ') + '. Save again only if the gameweek has not started.') : null,
         info.pending ? h('p', { class: 'warn-txt' }, 'Provisional: ' + info.waiting + ' earlier match(es) still to be played or entered, so the table is not final yet.') : null,
-        h('div', { class: 'cap-ticks', id: 'cap-ticks' }, boxes),
-        h('p', { class: 'src' }, 'A list you save here is final for this gameweek: the results bot will not change it. Remove it to go back to the automatic list.'),
-        h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Half', halfSel),
+        defHalf || stored ? h('div', { class: 'cap-ticks', id: 'cap-ticks' }, boxes) : null,
+        defHalf || stored ? h('p', { class: 'src' }, 'A list you save here is final for this gameweek: the results bot will not change it. Remove it to go back to the automatic list.') : null,
+        !(defHalf || stored) ? null : h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Half', halfSel),
           h('button', { class: 'btn btn-go btn-sm', type: 'button', id: 'cap-save', onclick: save }, 'Save qualifying teams'),
           stored ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: clear }, 'Remove saved list') : null)),
       h('div', { class: 'adm-row', id: 'cap-flags' }, h('div', { class: 'ttl' }, 'Captain check, GW' + gwSel),

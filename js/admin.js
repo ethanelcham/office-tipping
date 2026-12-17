@@ -1,0 +1,275 @@
+// admin.js : admin sign-in + Results / Tips / Fixtures / Players / Settings tabs.
+'use strict';
+(function () {
+  const { h, $, $$, fmtKo, badge, chrome, toast, confirmBox, errorBox, loadSeason, CLUB_NAMES, sydneyToUtc, utcToSydneyFields } = OT.ui;
+  const S = OT.Scoring; const api = OT.api; const A = api.admin;
+  const SV = { '.sv': 'timestamp' };
+  const app = $('#app');
+  let D = null, tab = 'results', gwSel = null, playerSel = null;
+  chrome('admin');
+
+  const isAdmin = () => { const w = api.who(); return !!(w && w.admin); };
+  const strip = f => { const o = Object.assign({}, f); delete o.fid; return o; };
+
+  async function load() {
+    if (!isAdmin()) { signIn(); return; }
+    try { D = await loadSeason(); }
+    catch (e) { errorBox(app, e); return; }
+    if (!isAdmin()) { signIn('Your admin session has ended. Sign in again.'); return; }
+    if (gwSel === null) {
+      const t = api.now(); gwSel = 1;
+      for (let g = 1; g <= 38; g++) { const d = D.pub.gws[g] && D.pub.gws[g].deadline; if (d && d <= t) gwSel = g; }
+    }
+    render();
+  }
+  async function refresh(msg) { D = await loadSeason(); render(); if (msg) toast(msg); }
+
+  // ---------- sign in ----------
+  function signIn(note) {
+    const err = h('p', { class: 'form-err', role: 'alert', id: 'admin-err' }, note || '');
+    const inp = h('input', { id: 'admin-pin', type: 'password', inputmode: 'numeric', autocomplete: 'current-password', maxlength: 8 });
+    const form = h('form', { class: 'pin-form', id: 'admin-form' }, h('label', { for: 'admin-pin' }, 'Admin PIN', inp), err,
+      h('button', { class: 'btn btn-go', type: 'submit' }, 'Sign in as admin'));
+    form.addEventListener('submit', async e => {
+      e.preventDefault(); err.textContent = '';
+      try { await api.signInAdmin(inp.value.trim()); toast('Signed in as admin'); load(); }
+      catch (ex) { err.textContent = ex.code === 'wrong-pin' ? 'Wrong PIN.' : ex.message; inp.value = ''; inp.focus(); }
+    });
+    const setup = h('details', { style: { marginTop: '16px' } }, h('summary', { style: { cursor: 'pointer', minHeight: '44px', paddingTop: '10px' } }, 'First-time setup: set the admin PIN'),
+      (() => {
+        const a = h('input', { id: 'setup-pin', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+        const b = h('input', { id: 'setup-pin2', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+        const e2 = h('p', { class: 'form-err', role: 'alert' });
+        const f = h('form', { class: 'pin-form', id: 'setup-form' }, h('p', {}, 'Only works while no admin PIN exists.'),
+          h('label', { for: 'setup-pin' }, 'New admin PIN (4 to 8 digits)', a), h('label', { for: 'setup-pin2' }, 'Type it again', b), e2,
+          h('button', { class: 'btn', type: 'submit' }, 'Set admin PIN'));
+        f.addEventListener('submit', async ev => {
+          ev.preventDefault(); e2.textContent = '';
+          if (a.value !== b.value) { e2.textContent = "The PINs don't match."; return; }
+          try { await api.setupAdminPin(a.value.trim()); toast('Admin PIN set'); load(); } catch (ex) { e2.textContent = ex.message; }
+        });
+        return f;
+      })());
+    app.replaceChildren(h('h1', { class: 'page-title' }, 'Admin'), h('section', { class: 'panel' }, h('h2', {}, 'Admin sign-in'), form, setup));
+    inp.focus();
+  }
+
+  // ---------- frame ----------
+  const TABS = [['results', 'Results'], ['tips', 'Tips'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['settings', 'Settings']];
+  function render() {
+    const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Admin sections' }, TABS.map(([k, l]) =>
+      h('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': k === tab ? 'true' : 'false', 'aria-controls': 'panel', onclick: () => { tab = k; render(); } }, l)));
+    const panel = h('section', { class: 'tabpanel', id: 'panel', role: 'tabpanel', 'aria-labelledby': 'tab-' + tab });
+    ({ results: resultsTab, tips: tipsTab, fixtures: fixturesTab, players: playersTab, settings: settingsTab })[tab](panel);
+    app.replaceChildren(h('h1', { class: 'page-title' }, 'Admin'), tabs, panel);
+  }
+  function gwPicker(onChange) {
+    return h('label', { class: 'field inline' }, 'Gameweek',
+      h('select', { id: 'adm-gw', onchange: e => { gwSel = +e.target.value; onChange(); } },
+        Array.from({ length: 38 }, (_, i) => h('option', { value: i + 1, selected: i + 1 === gwSel ? true : null }, 'GW ' + (i + 1)))));
+  }
+  const fxTitle = f => h('div', { class: 'ttl' }, badge(f.home, 'sm'), f.home, h('span', { class: 'muted' }, 'v'), badge(f.away, 'sm'), f.away);
+  async function guard(fn, okMsg) {
+    try { await fn(); await refresh(okMsg); }
+    catch (e) { toast(e.code === 'denied' ? 'Not allowed: your admin session may have ended. Sign in again.' : e.message, 'err'); }
+  }
+  async function writeDeadlines(gws) {
+    for (const g of new Set(gws)) { const d = S.computeDeadline(D.pub.fixtures, g); await A.putDeadline(g, d); }
+  }
+
+  // ---------- Results ----------
+  function resultsTab(panel) {
+    const fx = S.gwFixtures(D.pub.fixtures, gwSel);
+    const t = S.seasonTable(D.season).perGw[gwSel];
+    const list = fx.map(f => {
+      const hs = h('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 0, max: 30, 'aria-label': f.home + ' goals', value: S.resultOf(f) ? f.hs : '', 'data-k': 'hs' });
+      const as = h('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 0, max: 30, 'aria-label': f.away + ' goals', value: S.resultOf(f) ? f.as : '', 'data-k': 'as' });
+      const post = h('input', { type: 'checkbox', checked: f.status === 'postponed' ? true : null });
+      const save = () => {
+        const a = hs.value === '' ? NaN : +hs.value, b = as.value === '' ? NaN : +as.value;
+        if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b >= 0 && a <= 30 && b <= 30)) { toast('Enter both scores (0 to 30).', 'err'); return; }
+        const o = Object.assign(strip(f), { status: 'played', hs: a, as: b, src: 'admin' });
+        guard(() => A.putFixture(f.fid, o), 'Result saved. Points updated.');
+      };
+      const clear = () => { const o = strip(f); delete o.hs; delete o.as; delete o.src; o.status = 'scheduled'; guard(() => A.putFixture(f.fid, o), 'Result cleared'); };
+      post.addEventListener('change', () => {
+        const o = strip(f); delete o.hs; delete o.as;
+        o.status = post.checked ? 'postponed' : 'scheduled'; o.src = 'admin';
+        guard(async () => { await A.putFixture(f.fid, o); D.pub.fixtures[f.fid] = o; await writeDeadlines([f.gw]); }, post.checked ? 'Marked postponed' : 'Back on the schedule');
+      });
+      return h('div', { class: 'adm-row', 'data-fid': f.fid }, fxTitle(f),
+        h('div', { class: 'src' }, fmtKo(f.ko) + ' Sydney' + (f.src ? ' · result from ' + (f.src === 'admin' ? 'admin' : 'auto feed') : '') + (f.status === 'postponed' ? ' · postponed' : '')),
+        h('div', { class: 'ctl' }, hs, h('span', {}, '–'), as,
+          h('button', { class: 'btn btn-go btn-sm', type: 'button', 'data-act': 'save', onclick: save }, 'Save result'),
+          S.resultOf(f) ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: clear }, 'Clear') : null,
+          h('label', { class: 'check' }, post, 'Postponed')));
+    });
+    const totals = t && t.hasResults ? h('p', { class: 'src', id: 'adm-totals', style: { marginTop: '12px', fontSize: '14px' } }, 'GW totals: ' + t.order.map(pid => t.rows[pid].name + ' ' + t.rows[pid].total + (t.rows[pid].missed ? '*' : '')).join(', ')) : null;
+    panel.append(h('h2', {}, 'Enter results'), h('div', { class: 'toolbar' }, gwPicker(render)), h('div', { class: 'adm-list' }, list), totals);
+  }
+
+  // ---------- Tips ----------
+  function tipsTab(panel) {
+    const players = S.playerList(D.pub.players);
+    if (!playerSel || !D.pub.players[playerSel]) playerSel = players[0] && players[0].pid;
+    const fx = S.gwFixtures(D.pub.fixtures, gwSel);
+    const ts = (D.tips[gwSel] && D.tips[gwSel][playerSel]) || null;
+    const pSel = h('label', { class: 'field inline' }, 'Player', h('select', { id: 'adm-player', onchange: e => { playerSel = e.target.value; render(); } },
+      players.map(p => h('option', { value: p.pid, selected: p.pid === playerSel ? true : null }, p.name))));
+    const rows = fx.map(f => {
+      const t = ts && ts.p && ts.p[f.fid];
+      return h('div', { class: 'adm-row', 'data-fid': f.fid }, fxTitle(f),
+        h('div', { class: 'ctl' },
+          h('input', { class: 'num', type: 'number', min: 0, max: 20, inputmode: 'numeric', 'aria-label': f.home + ' goals', value: t ? t.h : '', 'data-k': 'h' }), h('span', {}, '–'),
+          h('input', { class: 'num', type: 'number', min: 0, max: 20, inputmode: 'numeric', 'aria-label': f.away + ' goals', value: t ? t.a : '', 'data-k': 'a' }),
+          h('label', { class: 'check' }, h('input', { type: 'radio', name: 'adm-cap', value: f.fid, checked: ts && ts.cap === f.fid ? true : null }), 'Captain')));
+    });
+    const locked = h('input', { type: 'checkbox', id: 'adm-locked', checked: ts && ts.locked ? true : null });
+    const note = h('input', { type: 'text', id: 'adm-note', maxlength: 140, value: (ts && ts.adminNote) || '', placeholder: 'e.g. Sent by message on Friday' });
+    const save = async () => {
+      const p = {}; let bad = false;
+      fx.forEach(f => {
+        const r = $(`.adm-row[data-fid="${f.fid}"]`, panel); const a = $('[data-k=h]', r).value, b = $('[data-k=a]', r).value;
+        if (a === '' && b === '') return;
+        if (a === '' || b === '' || +a < 0 || +b < 0 || +a > 20 || +b > 20) { bad = true; return; }
+        p[f.fid] = { h: +a, a: +b };
+      });
+      if (bad) { toast('Each tip needs both scores (0 to 20).', 'err'); return; }
+      if (!Object.keys(p).length) { toast('Enter at least one tip.', 'err'); return; }
+      const capEl = $('input[name=adm-cap]:checked', panel);
+      const o = { p, locked: locked.checked, savedAt: SV, byAdmin: true };
+      if (capEl && p[capEl.value]) o.cap = capEl.value;
+      if (note.value.trim()) o.adminNote = note.value.trim().slice(0, 140);
+      if (ts && ts.imported) o.imported = true;
+      if (locked.checked) o.lockedAt = ts && ts.locked && ts.lockedAt ? ts.lockedAt : SV;
+      await guard(async () => {
+        await A.putTips(gwSel, playerSel, o);
+        const lk = D.pub.locks[gwSel] && D.pub.locks[gwSel][playerSel];
+        if (locked.checked && !lk) await A.putLock(gwSel, playerSel, SV);
+        if (!locked.checked && lk) await A.putLock(gwSel, playerSel, null);
+      }, 'Tips saved for ' + D.pub.players[playerSel].name);
+    };
+    const del = async () => {
+      if (!await confirmBox('Delete these tips?', 'This removes ' + D.pub.players[playerSel].name + "'s Gameweek " + gwSel + ' tips.', 'Delete')) return;
+      guard(async () => { await A.putTips(gwSel, playerSel, null); await A.putLock(gwSel, playerSel, null); }, 'Tips deleted');
+    };
+    panel.append(h('h2', {}, 'Edit tips for a player'),
+      h('div', { class: 'toolbar' }, pSel, gwPicker(render)),
+      h('p', { class: 'src' }, ts ? (ts.locked ? 'Locked in' + (ts.lockedAt ? ' ' + fmtKo(ts.lockedAt) : '') : 'Draft, not locked') + (ts.byAdmin ? ' · edited by admin' : '') + (ts.imported ? ' · imported from the spreadsheet' : '') : 'No tips yet'),
+      h('div', { class: 'adm-list' }, rows),
+      h('div', { class: 'toolbar', style: { marginTop: '12px' } },
+        h('label', { class: 'check' }, locked, 'Locked in'),
+        h('label', { class: 'field', style: { flex: '1 1 220px' } }, 'Admin note (shown on the results grid)', note)),
+      h('div', { class: 'toolbar' }, h('button', { class: 'btn btn-go', type: 'button', id: 'adm-tips-save', onclick: save }, 'Save tips'),
+        ts ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: del }, 'Delete tips') : null));
+  }
+
+  // ---------- Fixtures ----------
+  function fixturesTab(panel) {
+    const fx = S.gwFixtures(D.pub.fixtures, gwSel);
+    const clubSel = (val, label) => h('select', { 'aria-label': label }, CLUB_NAMES.map(c => h('option', { value: c, selected: c === val ? true : null }, c)));
+    const rows = fx.map(f => {
+      const sy = utcToSydneyFields(f.ko);
+      const home = clubSel(f.home, 'Home team'), away = clubSel(f.away, 'Away team');
+      const date = h('input', { type: 'date', value: sy.date, 'aria-label': 'Kickoff date (Sydney)' });
+      const time = h('input', { type: 'time', value: sy.time, 'aria-label': 'Kickoff time (Sydney)' });
+      const gwI = h('select', { 'aria-label': 'Gameweek' }, Array.from({ length: 38 }, (_, i) => h('option', { value: i + 1, selected: i + 1 === f.gw ? true : null }, 'GW ' + (i + 1))));
+      const save = () => {
+        if (home.value === away.value) { toast('Home and away must be different clubs.', 'err'); return; }
+        const [y, mo, d] = date.value.split('-').map(Number); const [hh, mm] = time.value.split(':').map(Number);
+        if (!y || isNaN(hh)) { toast('Enter a date and time.', 'err'); return; }
+        const o = Object.assign(strip(f), { home: home.value, away: away.value, ko: sydneyToUtc(y, mo, d, hh, mm), gw: +gwI.value });
+        guard(async () => { await A.putFixture(f.fid, o); D.pub.fixtures[f.fid] = o; await writeDeadlines([f.gw, o.gw]); }, 'Fixture saved. Deadline updated.');
+      };
+      return h('div', { class: 'adm-row', 'data-fid': f.fid }, fxTitle(f),
+        h('div', { class: 'ctl' },
+          h('label', { class: 'field inline' }, 'Home', home), h('label', { class: 'field inline' }, 'Away', away)),
+        h('div', { class: 'ctl' },
+          h('label', { class: 'field inline' }, 'Date (Sydney)', date), h('label', { class: 'field inline' }, 'Time (Sydney)', time), h('label', { class: 'field inline' }, 'Gameweek', gwI),
+          h('button', { class: 'btn btn-go btn-sm', type: 'button', onclick: save }, 'Save fixture')));
+    });
+    const dl = D.pub.gws[gwSel] && D.pub.gws[gwSel].deadline;
+    panel.append(h('h2', {}, 'Fixtures'), h('div', { class: 'toolbar' }, gwPicker(render)),
+      h('p', { class: 'src' }, 'Deadline: ' + (dl ? fmtKo(dl) + ' Sydney (first kickoff of the gameweek)' : 'none') + '. Teams can only be picked from the 20 clubs.'),
+      h('div', { class: 'adm-list' }, rows));
+  }
+
+  // ---------- Players ----------
+  function playersTab(panel) {
+    const all = Object.keys(D.pub.players).map(pid => Object.assign({ pid }, D.pub.players[pid])).sort((a, b) => (a.order || 99) - (b.order || 99));
+    const rows = all.map(p => {
+      const name = h('input', { type: 'text', value: p.name, maxlength: 24, 'aria-label': 'Name' });
+      const active = h('input', { type: 'checkbox', checked: p.active !== false ? true : null });
+      return h('div', { class: 'adm-row', 'data-pid': p.pid },
+        h('div', { class: 'ttl' }, p.name, h('span', { class: 'src' }, D.pub.pinSet[p.pid] ? 'PIN set' : 'No PIN yet'), p.active === false ? h('span', { class: 'src' }, 'inactive') : null),
+        h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Name', name), h('label', { class: 'check' }, active, 'Active'),
+          h('button', { class: 'btn btn-go btn-sm', type: 'button', onclick: () => {
+            const n = name.value.trim(); if (!n) { toast('Enter a name.', 'err'); return; }
+            guard(() => A.putPlayer(p.pid, { name: n, active: active.checked, order: p.order || all.length }), 'Player saved');
+          } }, 'Save'),
+          h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
+            if (!await confirmBox('Reset ' + p.name + "'s PIN?", 'They will choose a new PIN next time they sign in.', 'Reset PIN')) return;
+            guard(() => A.resetPin(p.pid), 'PIN reset for ' + p.name);
+          } }, 'Reset PIN'),
+          h('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: async () => {
+            if (!await confirmBox('Remove ' + p.name + '?', 'They disappear from the ladder. Their tips stay stored. To hide someone but keep them, untick Active instead.', 'Remove')) return;
+            guard(() => A.removePlayer(p.pid), p.name + ' removed');
+          } }, 'Remove')));
+    });
+    const nn = h('input', { type: 'text', id: 'new-player', maxlength: 24, placeholder: 'First name' });
+    const add = () => {
+      const n = nn.value.trim(); if (!n) { toast('Enter a name.', 'err'); return; }
+      let pid = n.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'player';
+      const base = pid; let i = 2; while (D.pub.players[pid]) pid = base + '-' + (i++);
+      guard(() => A.putPlayer(pid, { name: n, active: true, order: all.length + 1 }), n + ' added');
+    };
+    panel.append(h('h2', {}, 'Players'), h('div', { class: 'adm-list' }, rows),
+      h('div', { class: 'toolbar', style: { marginTop: '14px' } }, h('label', { class: 'field', style: { flex: '1 1 200px' } }, 'Add a player', nn),
+        h('button', { class: 'btn btn-go', type: 'button', onclick: add }, 'Add player')),
+      h('p', { class: 'src' }, 'A new player chooses their own PIN the first time they sign in. Players who miss a lock-in get the equal-lowest score for that gameweek.'));
+  }
+
+  // ---------- Settings ----------
+  function settingsTab(panel) {
+    const a = h('input', { type: 'password', id: 'new-admin-pin', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+    const b = h('input', { type: 'password', id: 'new-admin-pin2', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+    const change = async () => {
+      if (a.value !== b.value || !/^[0-9]{4,8}$/.test(a.value)) { toast('PINs must match and be 4 to 8 digits.', 'err'); return; }
+      try { await api.changeAdminPin(a.value); a.value = b.value = ''; toast('Admin PIN changed'); } catch (e) { toast(e.message, 'err'); }
+    };
+    const empty = !Object.keys(D.pub.fixtures).length;
+    panel.append(h('h2', {}, 'Settings'),
+      h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Change admin PIN'),
+        h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'New PIN', a), h('label', { class: 'field inline' }, 'Again', b), h('button', { class: 'btn btn-go btn-sm', type: 'button', onclick: change }, 'Change PIN'))),
+      h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Export'), h('p', { class: 'src' }, 'Every fixture, tip, captain and point for the season, as a spreadsheet file.'),
+        h('div', { class: 'ctl' }, h('button', { class: 'btn btn-sm', type: 'button', id: 'export-csv', onclick: exportCsv }, 'Download CSV'))),
+      empty ? h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Load season data'), h('p', { class: 'src' }, 'The database has no fixtures yet. Load the 2026/27 fixtures, deadlines, players and the GW1-15 tips from the spreadsheet.'),
+        h('div', { class: 'ctl' }, h('button', { class: 'btn btn-go btn-sm', type: 'button', onclick: () => guard(() => A.loadSeasonData(), 'Season data loaded') }, 'Load season data'))) : null,
+      h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Session'), h('div', { class: 'ctl' }, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => { await api.signOut(); load(); } }, 'Sign out of admin'))));
+  }
+
+  function exportCsv() {
+    const T = S.seasonTable(D.season); const players = T.players;
+    const q = v => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const head = ['GW', 'Match', 'Kickoff (Sydney)', 'Home', 'Away', 'Status', 'Home goals', 'Away goals'];
+    players.forEach(p => head.push(p.name + ' tip', p.name + ' captain', p.name + ' points'));
+    const lines = [head.map(q).join(',')];
+    for (let g = 1; g <= 38; g++) {
+      const t = T.perGw[g]; if (!t) continue;
+      t.fixtures.forEach(f => {
+        const r = [g, f.fid, fmtKo(f.ko), f.home, f.away, f.status, S.resultOf(f) ? f.hs : '', S.resultOf(f) ? f.as : ''];
+        players.forEach(p => { const c = t.rows[p.pid].cells[f.fid]; r.push(c.tip ? c.tip.h + '-' + c.tip.a : '', c.cap ? 'C' : '', c.pts === null ? '' : c.pts); });
+        lines.push(r.map(q).join(','));
+      });
+      const tr = [g, 'TOTAL', '', '', '', '', '', ''];
+      players.forEach(p => { const r = t.rows[p.pid]; tr.push('', r.missed ? 'missed lock-in' : '', r.total === null ? '' : r.total); });
+      lines.push(tr.map(q).join(','));
+    }
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: 'ch-premier-tipping-' + api.sid + '.csv' });
+    document.body.append(a); a.click(); a.remove();
+    toast('CSV downloaded');
+  }
+
+  load();
+})();

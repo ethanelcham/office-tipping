@@ -39,7 +39,7 @@
 
     app.replaceChildren(
       h('h1', { class: 'page-title' }, 'All-time records'),
-      h('p', { class: 'page-sub' }, 'Every season of CH Premier Tipping. One gold star = one tipping title.'),
+      h('p', { class: 'page-sub' }, 'Every season of CH Premier Tipping. The gold star marks the reigning champion; every title is listed here.'),
       h('div', { class: 'notice', id: 'at-notice', role: 'note' },
         'Full numbers so far: ', h('strong', {}, curName + ' (in progress)'), '. ',
         missing.length ? ['Past seasons: ', missing.map((k, i) => [i ? ', ' : '', SEASON_LABEL(k)]), " are on the honours board, but their points weren't kept in this site, so they're not in the totals below yet. The admin can import a past season's final table any time."] :
@@ -70,7 +70,7 @@
     const pids = Array.from(new Set(S.playerList(D.pub.players).map(p => p.pid).concat(AT.players.filter(a => a.titles.length).map(a => a.pid))));
     const nameOf = pid => (D.pub.players[pid] && D.pub.players[pid].name) || (AT.players.find(a => a.pid === pid) || {}).name || pid;
     const list = pids.map(pid => ({ pid, name: nameOf(pid), n: titlesOf(pid).length })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
-    return h('article', { class: 'stat wide', id: 'at-titles' }, h('h3', {}, 'Titles won'), h('p', { class: 'q' }, 'Gold stars show next to the name everywhere on the site.'),
+    return h('article', { class: 'stat wide', id: 'at-titles' }, h('h3', {}, 'Titles won'), h('p', { class: 'q' }, 'One star per title. Around the site, only the reigning champion wears the star.'),
       h('div', { class: 'trophy-cabinet' }, list.map(p => h('div', { class: 't', 'data-pid': p.pid }, h('b', {}, p.name),
         h('div', { class: 'big-stars', 'aria-label': p.n + ' titles' }, '★'.repeat(p.n)),
         h('small', {}, p.n ? p.n + ' title' + (p.n > 1 ? 's' : '') + ': ' + titlesOf(p.pid).map(SEASON_LABEL).join(', ') : 'No titles yet')))));

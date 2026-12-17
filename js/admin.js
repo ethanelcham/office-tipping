@@ -222,7 +222,7 @@
     const rows = Object.keys(ch).sort().reverse().map(k => h('div', { class: 'adm-row', 'data-season': k },
       h('div', { class: 'ttl' }, SEASON_LABEL(k), ' · ', nm(ch[k].pid, ch[k].name)),
       h('div', { class: 'ctl' }, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => {
-        if (!await confirmBox('Remove the ' + SEASON_LABEL(k) + ' champion?', 'Their star for that season disappears.', 'Remove')) return;
+        if (!await confirmBox('Remove the ' + SEASON_LABEL(k) + ' champion?', 'That title is removed from the All-time page (and the star, if it was the most recent).', 'Remove')) return;
         guard(() => A.putChampion(k, null), 'Champion removed');
       } }, 'Remove'))));
     const seasonIn = h('input', { type: 'text', id: 'ch-season', maxlength: 7, placeholder: 'e.g. 2026-27', value: api.sid });
@@ -257,7 +257,7 @@
       guard(() => A.putHistory(k, { name: SEASON_LABEL(k), players: ps }), SEASON_LABEL(k) + ' imported (' + Object.keys(ps).length + ' players)');
     };
     panel.append(h('h2', {}, 'Champions'),
-      h('p', { class: 'src' }, 'Each champion gets a gold star next to their name across the site. At the end of a season, add the winner here.'),
+      h('p', { class: 'src' }, 'The most recent champion wears a gold star next to their name across the site; every title is listed on the All-time page. At the end of a season, add the winner here.'),
       h('div', { class: 'adm-list', id: 'champ-list' }, rows.length ? rows : h('p', {}, 'No champions recorded yet.')),
       h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Add a champion'),
         h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Season', seasonIn), h('label', { class: 'field inline' }, 'Winner', who), h('label', { class: 'field inline' }, 'Other name', other),

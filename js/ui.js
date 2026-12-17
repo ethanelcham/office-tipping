@@ -139,20 +139,26 @@
   }
 
   // ---------- champion stars ----------
-  // One gold star per tipping title, next to the name everywhere it appears.
-  let TITLES = {};
+  // One gold star next to the name of the MOST RECENT champion only, everywhere it appears.
+  // Every title (all seasons) is still listed on the All-time page (titlesOf).
+  let TITLES = {}; let REIGNING = null;
   const SEASON_LABEL = sid => String(sid).replace(/^(\d{4})-(\d{2})$/, '$1/$2');
-  function setChampions(champions) { TITLES = OT.Scoring.titlesByPid(champions || {}); }
-  function titlesOf(pid) { return TITLES[pid] || []; }
-  function stars(pid) {
-    const t = titlesOf(pid); if (!t.length) return null;
-    const label = t.length + ' tipping title' + (t.length > 1 ? 's' : '') + ': ' + t.map(SEASON_LABEL).join(', ');
-    return h('span', { class: 'stars', title: label, role: 'img', 'aria-label': label }, '★'.repeat(t.length));
+  function setChampions(champions) {
+    champions = champions || {}; TITLES = OT.Scoring.titlesByPid(champions);
+    const last = Object.keys(champions).filter(k => champions[k] && champions[k].pid).sort().pop();
+    REIGNING = last ? { pid: champions[last].pid, sid: last } : null;
   }
-  // name + stars
+  function titlesOf(pid) { return TITLES[pid] || []; }
+  function isReigning(pid) { return !!REIGNING && REIGNING.pid === pid; }
+  function stars(pid) {
+    if (!isReigning(pid)) return null;
+    const label = 'Reigning champion (' + SEASON_LABEL(REIGNING.sid) + ')';
+    return h('span', { class: 'stars', title: label, role: 'img', 'aria-label': label }, '★');
+  }
+  // name + star
   function nm(pid, name) { return h('span', { class: 'pname' }, name, stars(pid)); }
   // plain-text version (for SVG labels, toasts)
-  function nmText(pid, name) { const n = titlesOf(pid).length; return name + (n ? ' ' + '★'.repeat(n) : ''); }
+  function nmText(pid, name) { return name + (isReigning(pid) ? ' ★' : ''); }
   // list of {pid,name} -> "A★, B" as nodes
   function nmList(arr) { const out = []; arr.forEach((s, i) => { if (i) out.push(', '); out.push(nm(s.pid, s.name)); }); return out; }
 
@@ -165,5 +171,5 @@
     return { pub, tips, season };
   }
 
-  OT.ui = { h, $, $$, link, fmtKo, fmtDay, fmtTime, sydneyToUtc, utcToSydneyFields, countdown, CLUBS, CLUB_NAMES, badge, abbr, chrome, toast, confirmBox, errorBox, pill, loadSeason, stars, nm, nmText, nmList, titlesOf, SEASON_LABEL };
+  OT.ui = { h, $, $$, link, fmtKo, fmtDay, fmtTime, sydneyToUtc, utcToSydneyFields, countdown, CLUBS, CLUB_NAMES, badge, abbr, chrome, toast, confirmBox, errorBox, pill, loadSeason, stars, nm, nmText, nmList, titlesOf, isReigning, SEASON_LABEL };
 })();

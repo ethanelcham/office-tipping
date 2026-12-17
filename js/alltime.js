@@ -43,7 +43,7 @@
       h('div', { class: 'notice', id: 'at-notice', role: 'note' },
         'Full numbers so far: ', h('strong', {}, curName + ' (in progress)'), '. ',
         missing.length ? ['Past seasons: ', missing.map((k, i) => [i ? ', ' : '', SEASON_LABEL(k)]), " are on the honours board, but their points weren't kept in this site, so they're not in the totals below yet. The admin can import a past season's final table any time."] :
-          'Past seasons are added by the admin at the end of each season, and their numbers then count here.'),
+          [seasons.length ? ['Also included: ', seasons.map(x => x.name).join(', '), ' (final tables imported by the admin). '] : null, 'Past seasons are added by the admin at the end of each season, and their numbers then count here.']),
       h('section', { class: 'stats', 'aria-label': 'All-time records' },
         honours(seasonIds, champions, sid, T, curName),
         cabinet(AT, D),
@@ -80,11 +80,11 @@
     if (!AT.ladder.length) return card('table', 'All-time table', null, h('p', {}, 'Appears once results are in.'));
     const rows = AT.ladder.map(r => h('tr', { 'data-pid': r.pid },
       h('td', { class: 'pos' }, r.pos + (r.shared ? '=' : '')), h('td', { class: 'l name' }, nm(r.pid, r.name)),
-      h('td', {}, String(r.seasons)), h('td', {}, String(r.gws)), h('td', {}, fmt1(r.avg)), h('td', {}, String(r.exact)), h('td', { class: 'tot' }, String(r.points))));
+      h('td', { class: 'tot' }, String(r.points)), h('td', {}, String(r.gws)), h('td', {}, fmt1(r.avg)), h('td', {}, String(r.exact)), h('td', {}, String(r.seasons))));
     return h('article', { class: 'stat wide', id: 'at-table' }, h('h3', {}, 'All-time table'),
       h('p', { class: 'q' }, 'Points across ' + withLive.map(s => s.name + (s.live ? ' (so far)' : '')).join(', ') + '.'),
       h('div', { class: 'scroller' }, h('table', { class: 'ladder', id: 'alltime-ladder' }, h('caption', { class: 'sr' }, 'All-time table'),
-        h('thead', {}, h('tr', {}, h('th', { class: 'pos', scope: 'col' }, 'Pos'), h('th', { class: 'l', scope: 'col' }, 'Player'), h('th', { scope: 'col' }, 'Seasons'), h('th', { scope: 'col' }, 'GWs'), h('th', { scope: 'col' }, 'Avg'), h('th', { scope: 'col' }, 'Exact'), h('th', { scope: 'col' }, 'Points'))),
+        h('thead', {}, h('tr', {}, h('th', { class: 'pos', scope: 'col' }, 'Pos'), h('th', { class: 'l', scope: 'col' }, 'Player'), h('th', { scope: 'col' }, 'Points'), h('th', { scope: 'col' }, 'GWs'), h('th', { scope: 'col' }, 'Avg'), h('th', { scope: 'col' }, 'Exact'), h('th', { scope: 'col' }, 'Seasons'))),
         h('tbody', {}, rows))));
   }
 

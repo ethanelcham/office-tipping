@@ -289,10 +289,15 @@
       catch (e) { if (e.code === 'denied') throw new ApiError('admin-exists', 'An admin PIN is already set. Sign in with it.'); throw e; }
       await api.signInAdmin(pin);
     },
-    async changeAdminPin(newPin) {
-      if (!/^[0-9]{4,8}$/.test(String(newPin))) throw new ApiError('bad-pin', 'PIN must be 4 to 8 digits');
-      await store.put('adminPin', String(newPin));
+    // Change: proves the current PIN (admin session with it), then rules allow overwriting adminPin.
+    async changeAdminPin(oldPin, newPin) {
+      if (!/^[0-9]{4,8}$/.test(String(newPin))) throw new ApiError('bad-pin', 'New PIN must be 4 to 8 digits');
+      try { await api.signInAdmin(String(oldPin)); }
+      catch (e) { if (e.code === 'wrong-pin') throw new ApiError('wrong-pin', 'The current admin PIN is wrong.'); throw e; }
+      try { await store.put('adminPin', String(newPin)); }
+      catch (e) { if (e.code === 'denied') throw new ApiError('denied', 'Could not change the PIN. Check the current PIN and try again.'); throw e; }
       await writeSession({ admin: true, pin: String(newPin) });
+      setWho({ admin: true });
     },
     async signOut() {
       try { const u = await store.uid(); await store.del('sessions/' + u); } catch (e) {}

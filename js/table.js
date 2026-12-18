@@ -20,7 +20,7 @@
       h('h1', { class: 'page-title' }, 'Table & Stats'),
       h('p', { class: 'page-sub' }, T.latest ? 'After Gameweek ' + T.latest + (T.perGw[T.latest].complete ? '' : ' (in progress)') : 'No results yet'),
       ladder(T),
-      h('section', { class: 'stats', 'aria-label': 'Stats' }, statCards(T, ST, colorOf)));
+      h('section', { class: 'stats', 'aria-label': 'Stats' }, statCards(T, ST, colorOf, D.pub)));
   }
 
   function ladder(T) {
@@ -57,7 +57,7 @@
       h('li', {}, h('span', { class: 'n' }, nm(s.pid, s.name)), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: { width: Math.max(0, (s[key] / m) * 100) + '%' } })), h('span', { class: 'v' }, fmt ? fmt(s[key], s) : String(s[key])))));
   }
 
-  function statCards(T, ST, colorOf) {
+  function statCards(T, ST, colorOf, pub) {
     const P = ST.players;
     const out = [];
     if (!T.latest) return [h('div', { class: 'panel' }, h('p', {}, 'Stats appear once results are in.'))];
@@ -144,10 +144,64 @@
     const spL = leaders(P, 'spoons');
     out.push(card('spoons', 'Wooden spoons', 'Times bottom of a completed gameweek (shared bottoms count).', lead(String(spL[0].spoons), names(spL)), barRows(P, 'spoons')));
 
+    // last-second merchant (lock-in timing, from GW16)
+    const ls = lastSecondCard(T, pub);
+    if (ls) out.push(ls);
+
     // season race chart
     out.push(raceChart(T, colorOf));
     return out;
   }
+
+  // ---------- lock-in timing ----------
+  // Time left on the clock when each player locked in (server timestamp in locks/<gw>/<pid>) vs the GW's first kick-off.
+  // Imported gameweeks (GW1-15) have no timestamps, so tracking starts at GW16.
+  const TRACK_FROM = 16;
+  function fmtLeft(ms) {
+    const s = Math.max(0, Math.round(ms / 1000)), d = Math.floor(s / 86400), hr = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d) return d + 'd ' + hr + 'h' + (m ? ' ' + m + 'm' : '');
+    if (hr) return hr + 'h ' + m + 'm';
+    if (m) return m + 'm ' + (s % 60) + 's';
+    return s + 's';
+  }
+  function lockTiming(T, pub) {
+    const locks = (pub && pub.locks) || {}, gws = (pub && pub.gws) || {};
+    const by = {}; T.players.forEach(p => { by[p.pid] = { pid: p.pid, name: p.name, n: 0, sum: 0, min: null, minGw: null }; });
+    let closest = null; const tracked = [];
+    Object.keys(locks).map(Number).filter(g => g >= TRACK_FROM).sort((a, b) => a - b).forEach(g => {
+      const dl = gws[g] && gws[g].deadline; if (!dl) return;
+      let any = false;
+      Object.keys(locks[g] || {}).forEach(pid => {
+        const at = Number(locks[g][pid]); const s = by[pid];
+        if (!s || !(at > 0) || at > dl) return;
+        const left = dl - at; any = true;
+        s.n++; s.sum += left;
+        if (s.min === null || left < s.min) { s.min = left; s.minGw = g; }
+        if (!closest || left < closest.left) closest = { pid, name: s.name, left, gw: g };
+      });
+      if (any) tracked.push(g);
+    });
+    const list = Object.values(by).filter(s => s.n).map(s => Object.assign(s, { avg: s.sum / s.n }));
+    return { list, closest, tracked };
+  }
+  function lastSecondCard(T, pub) {
+    const L = lockTiming(T, pub);
+    const q = 'Average time left on the clock when each player locked in, before the first kick-off. Tracking since GW' + TRACK_FROM + '.';
+    if (!L.list.length) return card('lastsecond', 'Last-second merchant', q, h('p', { class: 'src' }, 'No lock-ins recorded yet.'));
+    const asc = L.list.slice().sort((a, b) => a.avg - b.avg || a.name.localeCompare(b.name));
+    const merchant = asc[0], bird = asc[asc.length - 1];
+    const max = Math.max(1, bird.avg);
+    return card('lastsecond', 'Last-second merchant', q,
+      h('ul', { class: 'rows rows-wide rows-ls' },
+        h('li', {}, h('span', { class: 'n' }, '⏱️ Merchant'), h('span', {}, nm(merchant.pid, merchant.name)), h('span', { class: 'v' }, fmtLeft(merchant.avg))),
+        asc.length > 1 ? h('li', {}, h('span', { class: 'n' }, '🐦 Early bird'), h('span', {}, nm(bird.pid, bird.name)), h('span', { class: 'v' }, fmtLeft(bird.avg))) : null,
+        L.closest ? h('li', {}, h('span', { class: 'n' }, '😬 Closest call'), h('span', {}, nm(L.closest.pid, L.closest.name), ' (GW' + L.closest.gw + ')'), h('span', { class: 'v' }, fmtLeft(L.closest.left))) : null),
+      h('ul', { class: 'rows', id: 'lastsecond-rows' }, asc.map(s =>
+        h('li', { 'data-pid': s.pid }, h('span', { class: 'n' }, nm(s.pid, s.name)), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: { width: Math.max(2, (s.avg / max) * 100) + '%' } })),
+          h('span', { class: 'v' }, fmtLeft(s.avg) + (s.n > 1 ? ' avg' : ''))))),
+      h('p', { class: 'q', style: { margin: '10px 0 0' } }, 'Shortest bar = latest locker. ' + L.tracked.length + ' gameweek' + (L.tracked.length === 1 ? '' : 's') + ' tracked (GW' + L.tracked.join(', GW') + '). Lock times are stamped by the server.'));
+  }
+  OT.lockTiming = lockTiming;
 
   function raceChart(T, colorOf) {
     // size the viewBox to the real width so text stays legible on phones

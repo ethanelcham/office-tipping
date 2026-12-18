@@ -304,6 +304,8 @@ table { border-collapse: separate; border-spacing: 0; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .rows-wide li { grid-template-columns: 84px 1fr auto; }
+.rows-ls li { grid-template-columns: 9.5em 1fr auto; }
+.rows-ls li .n { white-space: nowrap; }
 .btn svg { width: 20px; height: 20px; flex: 0 0 auto; }
 .lockbar .btn-go { white-space: nowrap; flex: 0 0 auto; }
 .lockbar .prog { flex: 1 1 auto; min-width: 0; }

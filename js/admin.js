@@ -25,6 +25,22 @@
   async function refresh(msg) { D = await loadSeason(); render(); if (msg) toast(msg); }
 
   // ---------- sign in ----------
+  // Mock/test mode only: the live database always has an admin PIN (set by JARVIS), so the live page only offers "Change".
+  function firstSetup() {
+    const a = h('input', { id: 'setup-pin', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+    const b = h('input', { id: 'setup-pin2', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+    const e2 = h('p', { class: 'form-err', role: 'alert' });
+    const f = h('form', { class: 'pin-form', id: 'setup-form' }, h('p', {}, 'Only works while no admin PIN exists.'),
+      h('label', { for: 'setup-pin' }, 'New admin PIN (4 to 8 digits)', a), h('label', { for: 'setup-pin2' }, 'Type it again', b), e2,
+      h('button', { class: 'btn', type: 'submit' }, 'Set admin PIN'));
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault(); e2.textContent = '';
+      if (a.value !== b.value) { e2.textContent = "The PINs don't match."; return; }
+      try { await api.setupAdminPin(a.value.trim()); OT.ui.toast('Admin PIN set'); load(); } catch (ex) { e2.textContent = ex.message; }
+    });
+    return h('details', { id: 'setup-details', style: { marginTop: '8px' } }, h('summary', { style: { cursor: 'pointer', minHeight: '44px', paddingTop: '10px' } }, 'First-time setup (test mode)'), f);
+  }
+
   function signIn(note) {
     const err = h('p', { class: 'form-err', role: 'alert', id: 'admin-err' }, note || '');
     const inp = h('input', { id: 'admin-pin', type: 'password', inputmode: 'numeric', autocomplete: 'current-password', maxlength: 8 });
@@ -35,22 +51,24 @@
       try { await api.signInAdmin(inp.value.trim()); toast('Signed in as admin'); load(); }
       catch (ex) { err.textContent = ex.code === 'wrong-pin' ? 'Wrong PIN.' : ex.message; inp.value = ''; inp.focus(); }
     });
-    const setup = h('details', { style: { marginTop: '16px' } }, h('summary', { style: { cursor: 'pointer', minHeight: '44px', paddingTop: '10px' } }, 'First-time setup: set the admin PIN'),
+    const setup = h('details', { style: { marginTop: '16px' }, id: 'change-pin-details' }, h('summary', { style: { cursor: 'pointer', minHeight: '44px', paddingTop: '10px' } }, 'Change the admin PIN'),
       (() => {
-        const a = h('input', { id: 'setup-pin', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
-        const b = h('input', { id: 'setup-pin2', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
-        const e2 = h('p', { class: 'form-err', role: 'alert' });
-        const f = h('form', { class: 'pin-form', id: 'setup-form' }, h('p', {}, 'Only works while no admin PIN exists.'),
-          h('label', { for: 'setup-pin' }, 'New admin PIN (4 to 8 digits)', a), h('label', { for: 'setup-pin2' }, 'Type it again', b), e2,
-          h('button', { class: 'btn', type: 'submit' }, 'Set admin PIN'));
+        const o = h('input', { id: 'cp-old', type: 'password', inputmode: 'numeric', autocomplete: 'current-password', maxlength: 8 });
+        const a = h('input', { id: 'cp-new', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+        const b = h('input', { id: 'cp-new2', type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
+        const e2 = h('p', { class: 'form-err', role: 'alert', id: 'cp-err' });
+        const f = h('form', { class: 'pin-form', id: 'change-pin-form' }, h('p', {}, 'You need the current admin PIN to set a new one.'),
+          h('label', { for: 'cp-old' }, 'Current admin PIN', o), h('label', { for: 'cp-new' }, 'New admin PIN (4 to 8 digits)', a), h('label', { for: 'cp-new2' }, 'New PIN again', b), e2,
+          h('button', { class: 'btn', type: 'submit' }, 'Change admin PIN'));
         f.addEventListener('submit', async ev => {
           ev.preventDefault(); e2.textContent = '';
-          if (a.value !== b.value) { e2.textContent = "The PINs don't match."; return; }
-          try { await api.setupAdminPin(a.value.trim()); toast('Admin PIN set'); load(); } catch (ex) { e2.textContent = ex.message; }
+          if (a.value !== b.value) { e2.textContent = "The new PINs don't match."; return; }
+          if (!/^[0-9]{4,8}$/.test(a.value)) { e2.textContent = 'The new PIN must be 4 to 8 digits.'; return; }
+          try { await api.changeAdminPin(o.value.trim(), a.value.trim()); toast('Admin PIN changed. You are signed in.'); load(); } catch (ex) { e2.textContent = ex.message; o.value = ''; o.focus(); }
         });
         return f;
       })());
-    app.replaceChildren(h('h1', { class: 'page-title' }, 'Admin'), h('section', { class: 'panel' }, h('h2', {}, 'Admin sign-in'), form, setup));
+    app.replaceChildren(h('h1', { class: 'page-title' }, 'Admin'), h('section', { class: 'panel' }, h('h2', {}, 'Admin sign-in'), form, setup, api.mode === 'mock' ? firstSetup() : null));
     inp.focus();
   }
 
@@ -339,16 +357,17 @@
 
   // ---------- Settings ----------
   function settingsTab(panel) {
+    const o = h('input', { type: 'password', id: 'cur-admin-pin', inputmode: 'numeric', autocomplete: 'current-password', maxlength: 8 });
     const a = h('input', { type: 'password', id: 'new-admin-pin', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
     const b = h('input', { type: 'password', id: 'new-admin-pin2', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 8 });
     const change = async () => {
-      if (a.value !== b.value || !/^[0-9]{4,8}$/.test(a.value)) { toast('PINs must match and be 4 to 8 digits.', 'err'); return; }
-      try { await api.changeAdminPin(a.value); a.value = b.value = ''; toast('Admin PIN changed'); } catch (e) { toast(e.message, 'err'); }
+      if (a.value !== b.value || !/^[0-9]{4,8}$/.test(a.value)) { toast('New PINs must match and be 4 to 8 digits.', 'err'); return; }
+      try { await api.changeAdminPin(o.value.trim(), a.value); o.value = a.value = b.value = ''; toast('Admin PIN changed'); } catch (e) { toast(e.message, 'err'); }
     };
     const empty = !Object.keys(D.pub.fixtures).length;
     panel.append(h('h2', {}, 'Settings'),
       h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Change admin PIN'),
-        h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'New PIN', a), h('label', { class: 'field inline' }, 'Again', b), h('button', { class: 'btn btn-go btn-sm', type: 'button', onclick: change }, 'Change PIN'))),
+        h('div', { class: 'ctl' }, h('label', { class: 'field inline' }, 'Current PIN', o), h('label', { class: 'field inline' }, 'New PIN', a), h('label', { class: 'field inline' }, 'Again', b), h('button', { class: 'btn btn-go btn-sm', type: 'button', onclick: change }, 'Change PIN'))),
       h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Export'), h('p', { class: 'src' }, 'Every fixture, tip, captain and point for the season, as a spreadsheet file.'),
         h('div', { class: 'ctl' }, h('button', { class: 'btn btn-sm', type: 'button', id: 'export-csv', onclick: exportCsv }, 'Download CSV'))),
       empty ? h('div', { class: 'adm-row' }, h('div', { class: 'ttl' }, 'Load season data'), h('p', { class: 'src' }, 'The database has no fixtures yet. Load the 2026/27 fixtures, deadlines, players and the GW1-15 tips from the spreadsheet.'),
